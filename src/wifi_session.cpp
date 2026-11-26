@@ -150,6 +150,23 @@ bool wifiLookupPassword(const char* ssid, char* out, size_t outLen) {
   return false;
 }
 
+int wifiPickRemembered(const WifiAp* seen, int count, char* pass, size_t passLen) {
+  loadCreds();
+  if (!seen || !pass || passLen == 0) return -1;
+  pass[0] = 0;
+  // gSaved is newest first, so the first one in range is the last one used.
+  for (int i = 0; i < gSavedCount; ++i) {
+    for (int j = 0; j < count; ++j) {
+      if (strcmp(gSaved[i].ssid, seen[j].ssid) != 0) continue;
+      // A secured network saved without a passphrase cannot be joined blind.
+      if (!seen[j].open && !gSaved[i].pass[0]) break;
+      snprintf(pass, passLen, "%s", seen[j].open ? "" : gSaved[i].pass);
+      return j;
+    }
+  }
+  return -1;
+}
+
 void wifiSaveNetwork(const char* ssid, const char* pass) {
   if (!ssid || !ssid[0]) return;
   loadCreds();

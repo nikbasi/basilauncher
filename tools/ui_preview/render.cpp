@@ -75,12 +75,10 @@ int main() {
   for (int i = 0; i < kSlotCount; ++i) slots[i] = appsSlotInfo(i);
   const FlashSpace space = appsFlashSpace();
 
-  uiDrawHome(slots, space, true, 0);
+  uiDrawHome(slots, space, true);
   save("home");
   uiDrawSlotMenu(slots[0]);
   save("slot_menu");
-  uiDrawHome(slots, space, true, -1);
-  save("home_first_run");
 
   const std::vector<DirEntry> entries = sampleEntries();
   ExplorerDrawState st;
@@ -141,7 +139,7 @@ int main() {
     canvasSetUiTextSize(size);
     const char* tag = size == 0 ? "small" : "large";
     char name[32];
-    uiDrawHome(slots, space, true, 0);
+    uiDrawHome(slots, space, true);
     snprintf(name, sizeof(name), "home_%s", tag);
     save(name);
     st = ExplorerDrawState();

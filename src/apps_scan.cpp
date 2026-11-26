@@ -16,25 +16,6 @@ namespace {
 
 Preferences prefs;
 
-esp_partition_subtype_t slotSubtype(int slotIndex) {
-  switch (slotIndex) {
-    case 0:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_0;
-    case 1:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_1;
-    case 2:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_2;
-    case 3:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_3;
-    default:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_MAX;
-  }
-}
-
-const esp_partition_t* slotPart(int slotIndex) {
-  if (slotIndex < 0 || slotIndex >= kSlotCount) return nullptr;
-  return esp_partition_find_first(ESP_PARTITION_TYPE_APP, slotSubtype(slotIndex), nullptr);
-}
 
 // Title and version for an image: its app description when the build named
 // itself, else the file it was installed from. A label that is not a file
@@ -66,7 +47,7 @@ bool readFileAppDesc(const char* path, esp_app_desc_t& desc) {
 }
 
 bool slotHasImage(int slotIndex) {
-  const esp_partition_t* p = slotPart(slotIndex);
+  const esp_partition_t* p = appsSlotPartition(slotIndex);
   if (!p) return false;
   uint8_t magic = 0;
   if (esp_partition_read(p, 0, &magic, 1) != ESP_OK) return false;
@@ -74,6 +55,12 @@ bool slotHasImage(int slotIndex) {
 }
 
 }  // namespace
+
+const esp_partition_t* appsSlotPartition(int slotIndex) {
+  if (slotIndex < 0 || slotIndex >= kSlotCount) return nullptr;
+  const auto subtype = static_cast<esp_partition_subtype_t>(ESP_PARTITION_SUBTYPE_APP_OTA_MIN + slotIndex);
+  return esp_partition_find_first(ESP_PARTITION_TYPE_APP, subtype, nullptr);
+}
 
 void appsFormatBytes(size_t bytes, char* buf, size_t bufLen) {
   if (!buf || bufLen == 0) return;
@@ -127,7 +114,7 @@ SlotInfo appsSlotInfo(int slotIndex) {
   info.label[0] = static_cast<char>('A' + (slotIndex >= 0 && slotIndex < kSlotCount ? slotIndex : 0));
   info.label[1] = 0;
 
-  const esp_partition_t* p = slotPart(slotIndex);
+  const esp_partition_t* p = appsSlotPartition(slotIndex);
   info.capacity = p ? p->size : 0;
   info.occupied = slotHasImage(slotIndex);
 
@@ -189,20 +176,6 @@ void appsFindUpdates(SlotInfo slots[kSlotCount]) {
   }
 }
 
-int appsLastSlot() {
-  int last = -1;
-  if (prefs.begin("basil", true)) {
-    if (prefs.isKey("last")) last = prefs.getInt("last", -1);
-    prefs.end();
-  }
-  return last >= 0 && last < kSlotCount ? last : -1;
-}
-
-void appsSetLastSlot(int slotIndex) {
-  if (!prefs.begin("basil", false)) return;
-  prefs.putInt("last", slotIndex >= 0 && slotIndex < kSlotCount ? slotIndex : -1);
-  prefs.end();
-}
 
 void appsAllSlots(SlotInfo out[kSlotCount]) {
   for (int i = 0; i < kSlotCount; ++i) out[i] = appsSlotInfo(i);

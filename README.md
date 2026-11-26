@@ -50,9 +50,10 @@ Also searchable as: *LilyGO T5 S3 Pro*, *T5 epaper S3 Pro*, *ESP32-S3 e-ink laun
 
 ## Features
 
-- **Four guest slots** (`ota_0`…`ota_3`) — best-fit install from `/firmware/*.bin`
-- **Home that knows your apps** — names and versions from each image, a Continue card for the
-  last app you opened, and an update badge when `/firmware` holds a newer build of an installed app.
+- **Five guest slots** (`ota_0`…`ota_4`: 6 MB, 3.75 MB, 2.5 MB, 512 KB, 512 KB, largest first) — best-fit install
+  from `/firmware/*.bin`
+- **Home that knows your apps** — names and versions from each image, and an update badge when
+  `/firmware` holds a newer build of an installed app.
   Hold a card (or tap ⋮) to open, update, rename or clear it
 - **Protected factory hub** — on-device UI never overwrites the launcher
 - **RST double-press** custom bootloader — return from any guest without app changes

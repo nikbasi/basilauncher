@@ -35,12 +35,15 @@ void canvasPresent(EInkDisplay::RefreshMode mode = EInkDisplay::HALF_REFRESH);
 // interactive rectangles use FAST and settle through canvasArmFullClean().
 // Rectangles are logical portrait coordinates.
 void canvasPresentFor(CanvasRefreshIntent intent, CanvasRect dirty = {});
-// Full-frame differential FAST for small chrome changes. Returns false and
-// queues a clean when a previous window update made a full FAST unsafe.
-bool canvasPresentFullFastDelta(uint32_t changedArea, uint32_t settleMs = 700);
+// FAST refresh for a small chrome change in `changed` (logical portrait).
+// Goes out full-frame only while the whole glass was last driven through the
+// fast bank; otherwise only `changed` is refreshed, as a window.
+void canvasPresentFastDelta(CanvasRect changed, uint32_t settleMs = 700);
 // Paint is already in the 1-bit framebuffer. Queue a fast window and return
 // without waiting for the waveform. A later call replaces one still waiting.
-void canvasPresentWindowFast(CanvasRect dirty);
+// With settle, a clean refresh follows shortly after; without it, only once
+// the fast budget (canvasSetCleanEvery) is spent, like a full-frame page turn.
+void canvasPresentWindowFast(CanvasRect dirty, bool settle = true);
 // The framebuffer already shows this key inverted. Copy it now if the panel is
 // idle, then the caller restores the buffer. The matching normal frame is
 // pushed later and is not replaced by a text-field window.
@@ -56,6 +59,10 @@ void canvasNoteInput();
 // Wait until a queued refresh has finished. Call before a reboot or anything
 // else that cuts the panel off mid-waveform.
 void canvasWaitIdle();
+// Feed the task watchdog from a long render or wait. A no-op on a task the
+// watchdog does not watch (the Arduino loop task, by default), where
+// esp_task_wdt_reset() would only log "task not found".
+void feedTaskWatchdog();
 void canvasCancelPendingClean();
 // While held, a queued clean waits until the active gesture or text entry ends.
 void canvasSetHoldCleanRefresh(bool hold);

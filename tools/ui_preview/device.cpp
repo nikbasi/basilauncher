@@ -24,9 +24,10 @@ struct FakeSlot {
 };
 const FakeSlot kSlots[kSlotCount] = {
     {"crosspoint-1.5.33-t5s3.bin", 5767168, 6291456},
+    {"meshtastic-t5s3-inkhud-2.6.bin", 2306867, 3932160},
     {"T5S3-GameBoy-v1.2.bin", 578560, 2621440},
-    {"meshtastic-t5s3-inkhud-2.6.bin", 2306867, 2621440},
-    {nullptr, 0, 2359296},
+    {"anki-t5pro.bin", 401408, 524288},
+    {nullptr, 0, 524288},
 };
 
 }  // namespace
@@ -79,6 +80,7 @@ bool appsIsRootDir(const char* p) { return !p || !p[0] || strcmp(p, "/") == 0; }
 
 int boardBrightness() { return 42; }
 int boardCleanEvery() { return 3; }
+int boardEpdVcomMv() { return -1560; }
 bool boardFrontlightOn() { return true; }
 bool boardHasFrontlight() { return true; }
 bool boardSdOk() { return true; }

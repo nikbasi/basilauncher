@@ -10,7 +10,6 @@
 #include <SD.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
-#include <esp_task_wdt.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -177,7 +176,7 @@ bool writeFrame(const uint8_t* bytes, size_t n, const char* sourcePath) {
       break;
     }
     put += wrote;
-    esp_task_wdt_reset();
+    feedTaskWatchdog();
   }
   f.close();
   if (!ok) SD.remove(kFramePath);
@@ -204,7 +203,7 @@ bool blitFrame() {
     const int chunk = f.read(fb + got, n - got);
     if (chunk <= 0) break;
     got += static_cast<size_t>(chunk);
-    esp_task_wdt_reset();
+    feedTaskWatchdog();
   }
   f.close();
   if (got != n) return false;

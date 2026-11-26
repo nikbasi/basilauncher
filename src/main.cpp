@@ -20,7 +20,6 @@
 #include "wifi_session.h"
 
 #include <SD.h>
-#include <esp_task_wdt.h>
 
 extern uint32_t gSdHostActiveMs;
 
@@ -203,7 +202,7 @@ void showHome(bool stable = false) {
   gSheetOpen = false;
   refreshSlots();
   appsFindUpdates(gSlots);
-  uiDrawHome(gSlots, gSpace, stable, appsLastSlot());
+  uiDrawHome(gSlots, gSpace, stable);
   const BoardClockInfo c = boardClock();
   gLastClockMinute = c.valid ? c.minute : 255;
   gLastHomeScrubMs = millis();
@@ -496,11 +495,29 @@ void joinNetwork(int index) {
   redrawNet();
 }
 
-void showNetworks() {
+// Scan, and when not already online, join the last network used if it is in
+// range. Returns true when the board is connected afterwards. Leaves the
+// progress screen up; the caller draws what comes next.
+bool scanAndRejoin(bool rejoin = true) {
   if (wifiIsHotspot()) stopWifiSession();
   gScreen = Screen::Net;
   uiDrawProgress("Scanning...", 40);
   gNetCount = wifiScan(gNets, kNetMax);
+  if (wifiIsStation()) return true;
+  if (!rejoin) return false;
+  char pass[65];
+  const int pick = wifiPickRemembered(gNets, gNetCount, pass, sizeof(pass));
+  if (pick < 0) return false;
+  snprintf(gJoinSsid, sizeof(gJoinSsid), "%s", gNets[pick].ssid);
+  uiDrawProgress("Joining...", 60);
+  fetch_disconnect();
+  return wifiJoin(gJoinSsid, pass);
+}
+
+// Opening Wi-Fi rejoins; the screen's own Scan only scans, so a Disconnect
+// stays disconnected.
+void showNetworks(bool rejoin = true) {
+  scanAndRejoin(rejoin);
   redrawNet();
 }
 
@@ -788,7 +805,6 @@ void bootExisting(int slotIndex) {
     showExplorer(ExplorerMode::Install, slotIndex);
     return;
   }
-  appsSetLastSlot(slotIndex);
   gScreen = Screen::Progress;
   uiDrawProgress("Starting...", 100);
   delay(200);
@@ -817,7 +833,6 @@ void clearSlot(int slotIndex) {
     return;
   }
   appsClearSlotLabel(slotIndex);
-  if (appsLastSlot() == slotIndex) appsSetLastSlot(-1);
   showHome();
 }
 
@@ -859,6 +874,42 @@ void openSlotMenu(int slotIndex) {
   gMenuSlot = slotIndex;
   gScreen = Screen::SlotMenu;
   uiDrawSlotMenu(gSlots[slotIndex]);
+}
+
+// Copy a slot's app to /firmware so it can be reinstalled later, in this slot
+// or another. Named after the file it came from, else its title and version.
+void saveSlotToSd(int slotIndex) {
+  if (slotIndex < 0 || slotIndex >= kSlotCount || !gSlots[slotIndex].occupied) return;
+  const SlotInfo& slot = gSlots[slotIndex];
+  std::string stem = slot.name;
+  if (stem.size() > 4 && strcasecmp(stem.c_str() + stem.size() - 4, ".bin") == 0) {
+    stem.resize(stem.size() - 4);
+  } else {
+    stem = slot.title.empty() ? "app" : slot.title;
+    if (!slot.version.empty()) stem += "-" + slot.version;
+  }
+  for (char& c : stem) {
+    if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') c = '-';
+  }
+  char path[kFilePathMax];
+  snprintf(path, sizeof(path), "/firmware/%s-saved.bin", stem.c_str());
+  if (!SD.exists("/firmware")) SD.mkdir("/firmware");
+
+  gMenuSlot = -1;
+  gScreen = Screen::Progress;
+  char title[96];
+  snprintf(title, sizeof(title), "Saving slot %c to SD", 'A' + slotIndex);
+  ProgressCtx ctx{title, -1, kKeepOnNote};
+  uiDrawProgress(title, 0, kKeepOnNote);
+  const FlashResult res = flashSaveSlotToSd(slotIndex, path, progressCb, &ctx);
+  char body[160];
+  if (res != FlashResult::Ok) {
+    snprintf(body, sizeof(body), "Save failed: %s", flashResultName(res));
+    showMessage("Error", body, false);
+    return;
+  }
+  snprintf(body, sizeof(body), "Saved as %s", path);
+  showMessage("Saved", body, false);
 }
 
 void askSlotAction(ConfirmAction action, int slotIndex) {
@@ -1390,6 +1441,9 @@ void handleBack() {
     case Screen::Gps:
       leaveGps();
       break;
+    case Screen::Web:
+      showHome();
+      break;
     case Screen::SlotMenu:
       gMenuSlot = -1;
       showHome();
@@ -1447,6 +1501,9 @@ void handleTouch(int x, int y) {
       case UiHit::Kind::SlotRename:
         openTextEditor(TextEditMode::SlotRename, "Rename app", gSlots[slot].title.c_str(), nullptr);
         break;
+      case UiHit::Kind::SlotSave:
+        saveSlotToSd(slot);
+        break;
       default:
         gMenuSlot = -1;
         showHome();
@@ -1466,7 +1523,7 @@ void handleTouch(int x, int y) {
       }
       return;
     }
-    esp_task_wdt_reset();
+    feedTaskWatchdog();
     canvasCancelPendingClean();
     canvasReleaseCapture();
     redrawExplorer();
@@ -1529,6 +1586,12 @@ void handleTouch(int x, int y) {
         break;
       case UiHit::Kind::CleanEveryPlus:
         boardSetCleanEvery(boardCleanEvery() + 1);
+        uiDrawSettings(gSpace);
+        break;
+      case UiHit::Kind::VcomMinus:
+      case UiHit::Kind::VcomPlus:
+        // Minus lowers the magnitude (toward 0 V), plus raises it.
+        boardSetEpdVcomMv(boardEpdVcomMv() + (hit.kind == UiHit::Kind::VcomPlus ? -20 : 20));
         uiDrawSettings(gSpace);
         break;
       default:
@@ -1629,7 +1692,7 @@ void handleTouch(int x, int y) {
     } else if (hit.kind == UiHit::Kind::OpenShade) {
       showShade();
     } else if (hit.kind == UiHit::Kind::NetScan) {
-      showNetworks();
+      showNetworks(/*rejoin=*/false);
     } else if (hit.kind == UiHit::Kind::NetDisconnect) {
       fetch_disconnect();
       wifiStop();
@@ -1653,7 +1716,10 @@ void handleTouch(int x, int y) {
       flash.rr = 12;
       uiAcknowledgePress(flash);
     }
-    if (hit.action == WebAction::Shade || hit.action == WebAction::Close) showShade();
+    // Close leaves the browser for Home, where its button lives. Sending it
+    // to the shade made Close and the shade's own Close bounce between each other.
+    if (hit.action == WebAction::Close) showHome();
+    else if (hit.action == WebAction::Shade) showShade();
     else if (hit.action == WebAction::Address) openWebAddress();
     else if (hit.action == WebAction::Reload) loadWeb(webCurrentUrl(), false);
     else if (hit.action == WebAction::HistBack) {
@@ -1740,16 +1806,13 @@ void handleTouch(int x, int y) {
       case UiHit::Kind::Settings:
         showSettings();
         break;
-      case UiHit::Kind::ResumeLast:
-        bootExisting(hit.index);
-        break;
       case UiHit::Kind::SlotMenuOpen:
         refreshSlots();
         openSlotMenu(hit.index);
         break;
       case UiHit::Kind::WebOpen:
-        if (wifiIsStation()) loadWeb(webHomeUrl(), true);
-        else showNetworks();
+        if (wifiIsStation() || scanAndRejoin()) loadWeb(webHomeUrl(), true);
+        else redrawNet();
         break;
       case UiHit::Kind::BootSlot:
         refreshSlots();
@@ -1871,8 +1934,7 @@ void loop() {
       }
     } else if (gScreen == Screen::Home) {
       const UiHit held = uiHitHome(longPressX, longPressY);
-      const bool onSlot = held.kind == UiHit::Kind::BootSlot || held.kind == UiHit::Kind::SlotMenuOpen ||
-                          held.kind == UiHit::Kind::ResumeLast;
+      const bool onSlot = held.kind == UiHit::Kind::BootSlot || held.kind == UiHit::Kind::SlotMenuOpen;
       if (onSlot && held.index >= 0 && held.index < kSlotCount && gSlots[held.index].occupied) {
         noteActivity();
         openSlotMenu(held.index);

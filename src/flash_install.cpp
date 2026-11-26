@@ -4,6 +4,7 @@
 #include "canvas.h"
 
 #include <SD.h>
+#include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_system.h>
@@ -16,26 +17,9 @@ constexpr uint8_t kEspImageMagic = 0xE9;
 constexpr size_t kChunk = 4096;
 constexpr size_t kMergedAppOffset = 0x10000;
 
-esp_partition_subtype_t slotSubtype(int slotIndex) {
-  switch (slotIndex) {
-    case 0:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_0;
-    case 1:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_1;
-    case 2:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_2;
-    case 3:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_3;
-    default:
-      return ESP_PARTITION_SUBTYPE_APP_OTA_MAX;
-  }
-}
-
 // Guest slots only. Factory (Basilauncher) is never returned.
 const esp_partition_t* slotPartition(int slotIndex) {
-  if (slotIndex < 0 || slotIndex >= kSlotCount) return nullptr;
-  const esp_partition_t* p =
-      esp_partition_find_first(ESP_PARTITION_TYPE_APP, slotSubtype(slotIndex), nullptr);
+  const esp_partition_t* p = appsSlotPartition(slotIndex);
   if (!p) return nullptr;
   if (p->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) return nullptr;
   if (p->address < 0x190000) return nullptr;
@@ -197,6 +181,42 @@ FlashResult flashEraseSlot(int slotIndex) {
       esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
   if (factory && dest->address == factory->address) return FlashResult::Forbidden;
   if (esp_partition_erase_range(dest, 0, dest->size) != ESP_OK) return FlashResult::EraseFail;
+  return FlashResult::Ok;
+}
+
+FlashResult flashSaveSlotToSd(int slotIndex, const char* sdPath, FlashProgressCb cb, void* ctx) {
+  const esp_partition_t* src = slotPartition(slotIndex);
+  if (!src) return FlashResult::NoPartition;
+  const esp_partition_pos_t pos = {src->address, src->size};
+  esp_image_metadata_t meta = {};
+  if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) != ESP_OK || meta.image_len == 0) {
+    return FlashResult::BadMagic;
+  }
+  const size_t len = meta.image_len;
+
+  SD.remove(sdPath);
+  File f = SD.open(sdPath, FILE_WRITE);
+  if (!f) return FlashResult::OpenFail;
+  size_t offset = 0;
+  uint8_t buf[kChunk];
+  while (offset < len) {
+    const size_t n = std::min(kChunk, len - offset);
+    if (esp_partition_read(src, offset, buf, n) != ESP_OK) {
+      f.close();
+      SD.remove(sdPath);
+      return FlashResult::ReadFail;
+    }
+    if (f.write(buf, n) != n) {
+      f.close();
+      SD.remove(sdPath);
+      return FlashResult::WriteFail;
+    }
+    offset += n;
+    if (cb) cb(offset, len, ctx);
+    yield();
+  }
+  f.close();
+  Serial.printf("Saved slot %d (%s) to %s: %u bytes\n", slotIndex, src->label, sdPath, static_cast<unsigned>(len));
   return FlashResult::Ok;
 }
 

@@ -136,6 +136,15 @@ bool boardInit() {
 }
 
 bool boardInitDisplay() {
+  // Before the first refresh: every power-up of the panel rails writes it.
+  // "vcomMv" held values from tuning tests that changed nothing; start those
+  // boards over from the default under a new key.
+  if (gPrefs.begin("basil", false)) {
+    if (gPrefs.isKey("vcomMv")) gPrefs.remove("vcomMv");
+    BoardT5S3::setEpdVcomMv(gPrefs.getShort("vcom", BoardT5S3::kEpdVcomDefaultMv));
+    gPrefs.end();
+  }
+  Serial.printf("[epd] vcom=%d mV\n", BoardT5S3::epdVcomMv());
   canvasBegin();
   return display.framebufferReady();
 }
@@ -258,7 +267,21 @@ void boardSetUiTextSize(int level) {
   }
 }
 
+int boardEpdVcomMv() { return BoardT5S3::epdVcomMv(); }
+
+void boardSetEpdVcomMv(int mv) {
+  BoardT5S3::setEpdVcomMv(mv);
+  if (gPrefs.begin("basil", false)) {
+    gPrefs.putShort("vcom", static_cast<int16_t>(BoardT5S3::epdVcomMv()));
+    gPrefs.end();
+  }
+}
+
 void boardMarkFactoryValid() {
+  // Rollback only exists for an OTA slot. Asked from the factory partition, the
+  // call fails and IDF logs "Running firmware is factory" on every boot.
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  if (!running || running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) return;
   const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   if (err != ESP_OK) Serial.printf("mark factory valid: %s\n", esp_err_to_name(err));
 }

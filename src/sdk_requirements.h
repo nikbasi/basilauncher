@@ -40,3 +40,7 @@
 #if !defined(FREEINK_T5S3_WAVEFORM_FLOOR_C) || FREEINK_T5S3_WAVEFORM_FLOOR_C != 26
 #error "freeink-sdk is missing the T5 waveform floor: warm panels would not latch. See freeink-sdk/docs/launcher-features.md."
 #endif
+
+#if !defined(FREEINK_T5S3_RUNTIME_VCOM) || FREEINK_T5S3_RUNTIME_VCOM != 1
+#error "freeink-sdk is missing setEpdVcomMv(): the Panel VCOM setting would do nothing. See freeink-sdk/docs/launcher-features.md."
+#endif

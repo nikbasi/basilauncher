@@ -1,13 +1,17 @@
 #pragma once
 
 #include <Arduino.h>
+#include <esp_partition.h>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
-// Guest app slots only (never factory / launcher).
-constexpr int kSlotCount = 4;
+// Guest app slots only (never factory / launcher). Slot i is partition ota_i.
+constexpr int kSlotCount = 5;
+
+// The partition behind a slot, or nullptr when the table has no ota_i for it.
+const esp_partition_t* appsSlotPartition(int slotIndex);
 
 struct DirEntry {
   std::string name;  // basename for display
@@ -51,9 +55,6 @@ void appsAllSlots(SlotInfo out[kSlotCount]);
 // hundred bytes of each .bin there, so call it when the list is (re)shown,
 // not every frame.
 void appsFindUpdates(SlotInfo slots[kSlotCount]);
-// Slot booted most recently, or -1.
-int appsLastSlot();
-void appsSetLastSlot(int slotIndex);
 FlashSpace appsFlashSpace();
 
 // Smallest empty slot that can hold `bytes`, or -1.

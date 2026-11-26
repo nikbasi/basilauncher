@@ -60,6 +60,11 @@ void boardSetSleepAfterMin(int minutes);
 int boardUiTextSize();
 void boardSetUiTextSize(int level);
 
+// Panel VCOM in millivolts (negative, e.g. -1560). Persisted; takes effect on
+// the next refresh.
+int boardEpdVcomMv();
+void boardSetEpdVcomMv(int mv);
+
 BoardPowerInfo boardPower();
 // True when a fresh charger read shows the cable was attached or removed.
 bool boardPowerConnectionChanged();

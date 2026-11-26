@@ -7,7 +7,6 @@
 #include <BoardT5S3.h>
 #include <SD.h>
 #include <esp_heap_caps.h>
-#include <esp_task_wdt.h>
 
 #include <cmath>
 #include <cstdio>
@@ -356,7 +355,7 @@ void loadTile(TileSlot& slot, int z, int x, int y) {
   char path[40];
   snprintf(path, sizeof(path), "/maps/%d/%d/%d.jpg", z, x, y);
   sdBegin();
-  esp_task_wdt_reset();
+  feedTaskWatchdog();
   const bool ok = jpgReadGray(path, gray, kTile, kTile);
   sdEnd();
   if (!ok) return;
@@ -380,7 +379,7 @@ void blitTile(const uint8_t* bits, int tileWx, int tileWy, int paneX, int paneY,
   for (int ty = 0; ty < kTile; ++ty) {
     const int dy = destY0 + ty;
     if (dy < paneY || dy >= paneY + paneH) continue;
-    if ((ty & 31) == 0) esp_task_wdt_reset();
+    if ((ty & 31) == 0) feedTaskWatchdog();
     for (int tx = 0; tx < kTile; ++tx) {
       const int dx = destX0 + tx;
       if (dx < paneX || dx >= paneX + paneW) continue;
@@ -467,7 +466,7 @@ void writeGpx() {
   if (!f) return;
   f.print("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\">\n<trk><trkseg>\n");
   for (int i = 0; i < gTrackCount; ++i) {
-    esp_task_wdt_reset();
+    feedTaskWatchdog();
     const double lat = static_cast<double>(gTrack[i].latE7) / 1e7;
     const double lon = static_cast<double>(gTrack[i].lonE7) / 1e7;
     char line[80];
@@ -594,7 +593,7 @@ void blitTilePane(const uint8_t* bits, int tileWx, int tileWy, int clipX, int cl
   if (x1 > gPaneW) x1 = gPaneW;
   if (y1 > gPaneH) y1 = gPaneH;
   for (int ly = y0; ly < y1; ++ly) {
-    if ((ly & 31) == 0) esp_task_wdt_reset();
+    if ((ly & 31) == 0) feedTaskWatchdog();
     const int ty = ly - destY0;
     for (int lx = x0; lx < x1; ++lx) {
       if (bitAt(bits, lx - destX0, ty)) paneSet(lx, ly, true);
@@ -682,7 +681,7 @@ void scrollPanePixels(int dx, int dy) {
   const int keepX1 = dx < 0 ? gPaneW + dx : gPaneW;
   if (dy != 0) {
     for (int x = keepX0; x < keepX1; ++x) {
-      if (((x - keepX0) & 31) == 0) esp_task_wdt_reset();
+      if (((x - keepX0) & 31) == 0) feedTaskWatchdog();
       shiftColumn(paneCol(x), gPaneH, dy);
     }
   }

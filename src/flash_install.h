@@ -26,5 +26,9 @@ using FlashProgressCb = void (*)(size_t written, size_t total, void* ctx);
 FlashResult flashValidateAndWrite(const char* sdPath, int slotIndex, FlashProgressCb cb, void* ctx,
                                   bool allowReplace = false);
 FlashResult flashEraseSlot(int slotIndex);
+// Copy the app installed in a slot to sdPath, exactly the image's own length.
+// The image's checksum and hash are checked first, so a damaged app is never
+// saved as if it were good. An existing file at sdPath is replaced.
+FlashResult flashSaveSlotToSd(int slotIndex, const char* sdPath, FlashProgressCb cb, void* ctx);
 FlashResult bootSlotPendingVerify(int slotIndex);
 const char* flashResultName(FlashResult r);

@@ -167,6 +167,7 @@ struct SettingsGeom {
   int displayY = 0;
   int textSizeY = 0;
   int cleanY = 0;
+  int vcomY = 0;
   int powerY = 0;
   int sleepY = 0;
   int sleepNowY = 0;
@@ -189,6 +190,8 @@ SettingsGeom settingsGeom() {
   g.textSizeY = y;
   y += kStepBtn + 10;
   g.cleanY = y;
+  y += kStepBtn + 10;
+  g.vcomY = y;
   y += kStepBtn + 22;
   g.powerY = y;
   y += section;
@@ -252,27 +255,21 @@ void drawSectionRule(int y, int panelX, int panelW) {
   canvasDrawLine(panelX + 14, y, panelX + panelW - 14, y, true);
 }
 
-// Home: optional Continue card, the "Apps" label, four slot cards, footer.
-constexpr int kResumeH = 104;
+// Home: the "Apps" label, one card per slot, footer.
 constexpr int kSlotGap = 12;
 constexpr int kSlotMaxH = 136;
 constexpr int kCardMoreW = 56;  // the card's more button, at its right edge
 
 struct HomeLayout {
-  int resumeY = -1;
   int labelY = 0;
   int listY = 0;
   int rowH = 0;
   int footerY = 0;
 };
 
-HomeLayout homeLayout(bool resume) {
+HomeLayout homeLayout() {
   HomeLayout g;
   int y = statusBarH() + 16;
-  if (resume) {
-    g.resumeY = y;
-    y += kResumeH + 20;
-  }
   g.labelY = y;
   y += canvasTextHeight(kBody) + 12;
   g.listY = y;
@@ -282,9 +279,6 @@ HomeLayout homeLayout(bool resume) {
 }
 
 int slotCardY(const HomeLayout& g, int index) { return g.listY + index * (g.rowH + kSlotGap); }
-
-// Slot the Continue card on the frame now on screen points at, or -1.
-int gHomeResumeSlot = -1;
 
 // Shorten s with "..." until it fits maxW pixels at this text scale.
 void fitText(char* s, int maxW, int scale) {
@@ -479,36 +473,6 @@ void drawSlotCard(const HomeLayout& g, int index, const SlotInfo& slot) {
   drawIcon(kIconMore24, x + w - kCardMoreW / 2 - 4, y + h / 2);
 }
 
-void drawResumeCard(const HomeLayout& g, const SlotInfo& slot) {
-  const int x = kPad;
-  const int y = g.resumeY;
-  const int w = kScreenW - 2 * kPad;
-  canvasDrawRoundRect(x, y, w, kResumeH, kRadius, true);
-  canvasDrawRoundRect(x + 1, y + 1, w - 2, kResumeH - 2, kRadius - 1, true);
-  constexpr int kPlay = 64;
-  const int px = x + 20;
-  const int py = y + (kResumeH - kPlay) / 2;
-  canvasFillRoundRect(px, py, kPlay, kPlay, 16, true);
-  drawIcon(kIconPlay28, px + kPlay / 2 + 2, py + kPlay / 2, false);
-
-  const int textX = px + kPlay + 18;
-  const int textW = x + w - 18 - textX;
-  const int capH = canvasTextHeight(kSmall);
-  const int blockH = capH + 2 + canvasTextHeight(kTitle) + 2 + capH;
-  int ty = y + (kResumeH - blockH) / 2;
-  canvasDrawString(textX, ty, "Continue", true, kSmall);
-  ty += capH + 2;
-  char title[48];
-  snprintf(title, sizeof(title), "%s", slot.title.empty() ? slot.name.c_str() : slot.title.c_str());
-  fitText(title, textW, kTitle);
-  canvasDrawString(textX, ty, title, true, kTitle);
-  ty += canvasTextHeight(kTitle) + 2;
-  char sub[48];
-  if (!slot.version.empty()) snprintf(sub, sizeof(sub), "Slot %c  |  %s", slot.label[0], slot.version.c_str());
-  else snprintf(sub, sizeof(sub), "Slot %c", slot.label[0]);
-  canvasDrawString(textX, ty, sub, true, kSmall);
-}
-
 void presentNavigation() { canvasPresentFor(CanvasRefreshIntent::Navigation); }
 void presentQuality() { canvasPresentFor(CanvasRefreshIntent::StaticQuality); }
 
@@ -633,14 +597,10 @@ void homeFooterRect(int index, int& x, int& y, int& w, int& h) {
   y = kScreenH - kHomeFooterH + 12;
 }
 
-void uiDrawHome(const SlotInfo slots[kSlotCount], const FlashSpace& space, bool stable, int lastSlot) {
+void uiDrawHome(const SlotInfo slots[kSlotCount], const FlashSpace& space, bool stable) {
   canvasClear();
   drawStatusBar(space, true);
-  const bool resume = lastSlot >= 0 && lastSlot < kSlotCount && slots[lastSlot].occupied;
-  gHomeResumeSlot = resume ? lastSlot : -1;
-  const HomeLayout g = homeLayout(resume);
-
-  if (resume) drawResumeCard(g, slots[lastSlot]);
+  const HomeLayout g = homeLayout();
 
   canvasDrawString(kPad, g.labelY, "Apps", true, kBody, true);
   char freeBuf[24], freeLine[40];
@@ -669,9 +629,7 @@ void uiRedrawStatusBar(const FlashSpace& space, bool showClosedGrabber) {
   const int h = statusBarH();
   canvasFillRect(0, 0, kScreenW, h, false);
   drawStatusBar(space, showClosedGrabber);
-  // A coherent full-frame diff drives only changed chrome. If a window update
-  // came first, the canvas layer defers this until the full settle clean.
-  canvasPresentFullFastDelta(static_cast<uint32_t>(kScreenW) * h);
+  canvasPresentFastDelta({0, 0, kScreenW, h});
 }
 
 void uiRedrawHomeStatus(const FlashSpace& space) { uiRedrawStatusBar(space, true); }
@@ -1047,8 +1005,9 @@ void uiRedrawExplorerViewport(const std::vector<DirEntry>& entries, const Explor
 
   const int top = explorerListTop();
   const CanvasRect list{0, top, kScreenW, std::max(1, kScreenH - top)};
-  canvasPresentWindowFast(list);
-  canvasArmFullClean(600);
+  // A clean after every scroll step blinks the whole screen for a list that
+  // only moved. Scrolling spends the fast budget like page turns do.
+  canvasPresentWindowFast(list, /*settle=*/false);
 }
 
 UiHit uiHitExplorer(int x, int y, int entryCount, int scroll, bool canGoUp, bool sheetOpen,
@@ -1195,8 +1154,7 @@ void uiRedrawShadeControls(const FlashSpace& space) {
   canvasFillRect(0, 0, kScreenW, g.panelY + g.panelH, false);
   drawStatusBar(space, false);
   drawShadeControls();
-  const uint32_t area = static_cast<uint32_t>(kScreenW) * (g.panelY + g.panelH);
-  canvasPresentFullFastDelta(area, 500);
+  canvasPresentFastDelta({0, 0, kScreenW, g.panelY + g.panelH}, 500);
 }
 
 UiHit uiHitShade(int x, int y) {
@@ -1332,6 +1290,10 @@ void uiDrawSettings(const FlashSpace& space) {
   char every[16];
   snprintf(every, sizeof(every), "%d pages", boardCleanEvery());
   drawSettingsStepper(g.cleanY, "Clean every", every, g.rowMinusX, g.rowPlusX);
+  const int vcom = boardEpdVcomMv();
+  char vcomTxt[16];
+  snprintf(vcomTxt, sizeof(vcomTxt), "-%d.%02d V", -vcom / 1000, (-vcom % 1000) / 10);
+  drawSettingsStepper(g.vcomY, "Panel VCOM", vcomTxt, g.rowMinusX, g.rowPlusX);
 
   drawSectionLabel(g.powerY, "POWER");
   char sleepTxt[16];
@@ -1369,6 +1331,8 @@ UiHit uiHitSettings(int x, int y) {
     return hit;
   if (hitStepperRow(x, y, g.cleanY, g.rowMinusX, g.rowPlusX, UiHit::Kind::CleanEveryMinus,
                     UiHit::Kind::CleanEveryPlus, hit))
+    return hit;
+  if (hitStepperRow(x, y, g.vcomY, g.rowMinusX, g.rowPlusX, UiHit::Kind::VcomMinus, UiHit::Kind::VcomPlus, hit))
     return hit;
   if (hitStepperRow(x, y, g.sleepY, g.rowMinusX, g.rowPlusX, UiHit::Kind::SleepAfterMinus,
                     UiHit::Kind::SleepAfterPlus, hit))
@@ -1684,8 +1648,7 @@ void uiRedrawGpsStatus(bool present) {
   }
   canvasDiscardGray();
   if (!present) return;
-  const uint32_t area = static_cast<uint32_t>(kScreenW) * (gGpsMapY - top);
-  canvasPresentFullFastDelta(area, 500);
+  canvasPresentFastDelta({0, top, kScreenW, gGpsMapY - top}, 500);
 }
 
 UiHit uiHitGps(int x, int y) {
@@ -2739,15 +2702,8 @@ UiHit uiHitHome(int x, int y) {
     hit.kind = UiHit::Kind::OpenShade;
     return hit;
   }
-  const HomeLayout g = homeLayout(gHomeResumeSlot >= 0);
+  const HomeLayout g = homeLayout();
   const int cardW = kScreenW - 2 * kPad;
-
-  if (gHomeResumeSlot >= 0 && y >= g.resumeY && y < g.resumeY + kResumeH && x >= kPad && x < kPad + cardW) {
-    hit.kind = UiHit::Kind::ResumeLast;
-    hit.index = gHomeResumeSlot;
-    markHit(hit, kPad, g.resumeY, cardW, kResumeH, kRadius);
-    return hit;
-  }
 
   static const UiHit::Kind kFooter[3] = {UiHit::Kind::OpenFiles, UiHit::Kind::WebOpen, UiHit::Kind::Settings};
   for (int i = 0; i < 3; ++i) {
@@ -2781,7 +2737,8 @@ UiHit uiHitHome(int x, int y) {
 
 namespace {
 
-// Slot sheet: Open, Update (when /firmware has a newer build), Rename, Clear.
+// Slot sheet: Open, Update (when /firmware has a newer build), Rename, Save to
+// SD, Clear.
 constexpr int kSlotMenuRowH = 64;
 constexpr int kSlotMenuHeadH = 96;
 
@@ -2791,11 +2748,12 @@ struct SlotMenuItem {
   const char* label;
 };
 
-int slotMenuItems(bool hasUpdate, SlotMenuItem out[4]) {
+int slotMenuItems(bool hasUpdate, SlotMenuItem out[5]) {
   int n = 0;
   out[n++] = {UiHit::Kind::BootSlot, &kIconPlay28, "Open"};
   if (hasUpdate) out[n++] = {UiHit::Kind::SlotUpdate, &kIconUpdate24, "Update"};
   out[n++] = {UiHit::Kind::SlotRename, &kIconRename24, "Rename"};
+  out[n++] = {UiHit::Kind::SlotSave, &kIconFolder24, "Save to SD"};
   out[n++] = {UiHit::Kind::ClearSlot, &kIconTrash24, "Clear slot"};
   return n;
 }
@@ -2805,7 +2763,7 @@ int slotMenuTop(int count) { return kScreenH - (kSlotMenuHeadH + count * kSlotMe
 }  // namespace
 
 void uiDrawSlotMenu(const SlotInfo& slot) {
-  SlotMenuItem items[4];
+  SlotMenuItem items[5];
   const int n = slotMenuItems(!slot.updatePath.empty(), items);
   const int top = slotMenuTop(n);
   canvasFillRect(0, top, kScreenW, kScreenH - top, false);
@@ -2836,7 +2794,7 @@ void uiDrawSlotMenu(const SlotInfo& slot) {
 
 UiHit uiHitSlotMenu(int x, int y, bool hasUpdate) {
   UiHit hit;
-  SlotMenuItem items[4];
+  SlotMenuItem items[5];
   const int n = slotMenuItems(hasUpdate, items);
   const int top = slotMenuTop(n);
   hit.kind = UiHit::Kind::SlotMenuDismiss;

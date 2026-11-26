@@ -44,6 +44,9 @@ struct WifiAp {
 // Blocking scan. Keeps an existing station connection. Returns how many
 // entries were written, strongest first.
 int wifiScan(WifiAp* out, int maxOut);
+// The most recently joined saved network among a scan's results: its index in
+// `seen`, with its passphrase in `pass` ("" for an open network). -1 if none.
+int wifiPickRemembered(const WifiAp* seen, int count, char* pass, size_t passLen);
 
 void wifiStop();
 bool wifiIsActive();

@@ -1,7 +1,7 @@
 # Flashing Basilauncher
 
 Basilauncher must live in the **factory** app partition (`0x10000`). Guest apps
-use `ota_0`…`ota_3` only. The PlatformIO upload target is intentionally
+use `ota_0`…`ota_4` only. The PlatformIO upload target is intentionally
 factory-only so day-to-day updates do not wipe guests.
 
 ## Everyday update (recommended)

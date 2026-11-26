@@ -92,6 +92,14 @@ uint32_t gLastInputMs = 0;
 // out. Starting one under a finger that is about to tap again is what made the
 // hub feel slow, so a settle waits for this much quiet after the last touch.
 constexpr uint32_t kSettleQuietMs = 900;
+// The panel rails park after every waveform. Once the glass has sat parked, a
+// fast refresh comes up dirty: the pixels it skips as unchanged no longer
+// match what the driver thinks they hold, and a header above a scrolling list
+// greys. CrossInk (the aurora CrossPoint build, freeink-sdk 8cae731) answers
+// with the rule kept here: the first fast push after this much quiet goes out
+// as a clean frame instead, and pushes that follow it quickly stay fast.
+constexpr uint32_t kPanelRestMs = 800;
+uint32_t gLastPanelActiveMs = 0;
 
 constexpr uint32_t kFullArea = static_cast<uint32_t>(kScreenW) * kScreenH;
 
@@ -105,6 +113,7 @@ GlassState gGlassState = GlassState::WindowDirty;
 
 struct WindowJob {
   bool pending = false;
+  bool settle = true;
   CanvasRect rect{};
 };
 
@@ -118,6 +127,16 @@ const char* glassStateName() {
     case GlassState::WindowDirty: return "window";
   }
   return "unknown";
+}
+
+void notePanelActive() { gLastPanelActiveMs = millis(); }
+
+bool panelRested() {
+  if (display.windowRefreshBusy()) {
+    notePanelActive();
+    return false;
+  }
+  return millis() - gLastPanelActiveMs >= kPanelRestMs;
 }
 
 void addGhostDebt(uint32_t area) {
@@ -190,10 +209,11 @@ bool flushWindowJob() {
   if (!display.displayWindowDeferred(native.x, native.y, native.w, native.h, EInkDisplay::FAST_REFRESH)) {
     return false;
   }
+  notePanelActive();
   addGhostDebt(static_cast<uint32_t>(gFastJob.rect.w) * gFastJob.rect.h);
   gFastJob.pending = false;
   gGlassState = GlassState::WindowDirty;
-  armFullClean(800);
+  if (gFastJob.settle || fastBudgetSpent()) armFullClean(800);
   return true;
 }
 
@@ -210,7 +230,7 @@ void clearGrayPlanes() {
 enum class CleanPush : uint8_t { Blocking, Deferred, PreferDeferred };
 
 bool presentCleanFrame(const char* reason, CleanPush push = CleanPush::Blocking) {
-  esp_task_wdt_reset();
+  feedTaskWatchdog();
   const uint32_t started = millis();
   const bool gray = gGrayUsed && gGrayLsb && gGrayMsb && display.supportsGrayFrame();
   if (gray) display.copyGrayscaleBuffers(gGrayLsb, gGrayMsb);
@@ -231,6 +251,7 @@ bool presentCleanFrame(const char* reason, CleanPush push = CleanPush::Blocking)
                 queued ? "clean-queued" : "clean", gray ? 1 : 0, static_cast<unsigned long>(millis() - started),
                 static_cast<unsigned long>(gGhostDebt), glassStateName());
   recordFullClean();
+  notePanelActive();
   return true;
 }
 }  // namespace
@@ -328,7 +349,7 @@ int canvasTitleCellH() {
 void canvasPresent(EInkDisplay::RefreshMode mode) {
   gFastJob.pending = false;
   gKeyRestore.pending = false;
-  esp_task_wdt_reset();
+  feedTaskWatchdog();
   const uint32_t started = millis();
   const bool clean = mode != EInkDisplay::FAST_REFRESH;
   const bool gray = clean && gGrayUsed && gGrayLsb && gGrayMsb && display.supportsGrayFrame();
@@ -345,25 +366,45 @@ void canvasPresent(EInkDisplay::RefreshMode mode) {
   } else {
     recordFullFast(kFullArea);
   }
+  notePanelActive();
 }
 
-bool canvasPresentFullFastDelta(uint32_t changedArea, uint32_t settleMs) {
-  if (gForceClean || gGlassState == GlassState::WindowDirty) {
+void canvasPresentFastDelta(CanvasRect changed, uint32_t settleMs) {
+  changed = clippedRect(changed);
+  if (changed.w <= 0 || changed.h <= 0) return;
+  const uint32_t area = static_cast<uint32_t>(changed.w) * changed.h;
+  if (gForceClean) {
+    // A scrub is already on its way and will carry this change.
     armFullClean(settleMs);
     Serial.printf("[epd] intent=delta mode=defer area=%lu debt=%lu state=%s due=%lu\n",
-                  static_cast<unsigned long>(changedArea), static_cast<unsigned long>(gGhostDebt),
-                  glassStateName(), static_cast<unsigned long>(settleMs));
-    return false;
+                  static_cast<unsigned long>(area), static_cast<unsigned long>(gGhostDebt), glassStateName(),
+                  static_cast<unsigned long>(settleMs));
+    return;
   }
-
-  display.displayBuffer(EInkDisplay::FAST_REFRESH, false);
-  recordFullFast(std::min<uint32_t>(changedArea, kFullArea));
+  feedTaskWatchdog();
+  const uint32_t started = millis();
+  // Panel_EPD skips a pixel only when its new request, LUT bank offset
+  // included, matches the last one. After a clean push (another bank) or
+  // window pushes (part of the glass on another bank), a full-frame FAST
+  // mismatches nearly every pixel and re-drives the whole screen through the
+  // fast bank -- seconds after a clean page landed, that turns it grey. Only
+  // a glass the fast bank drove last takes the full-frame diff.
+  const bool full = gGlassState == GlassState::FullFast;
+  if (full) {
+    display.displayBuffer(EInkDisplay::FAST_REFRESH, false);
+    recordFullFast(area);
+  } else {
+    const CanvasRect native = toPhysicalRect(changed);
+    display.displayWindow(native.x, native.y, native.w, native.h, false);
+    addGhostDebt(area);
+    gGlassState = GlassState::WindowDirty;
+  }
+  notePanelActive();
   if (fastBudgetSpent()) armFullClean(settleMs);
-  Serial.printf("[epd] intent=delta mode=fast area=%lu debt=%lu state=%s clean=%d due=%lu\n",
-                static_cast<unsigned long>(changedArea), static_cast<unsigned long>(gGhostDebt),
-                glassStateName(), gCleanPending ? 1 : 0,
-                static_cast<unsigned long>(gCleanPending ? settleMs : 0));
-  return true;
+  Serial.printf("[epd] intent=delta mode=%s area=%lu refresh=%lu ms debt=%lu state=%s clean=%d\n",
+                full ? "fast" : "fast-window", static_cast<unsigned long>(area),
+                static_cast<unsigned long>(millis() - started), static_cast<unsigned long>(gGhostDebt),
+                glassStateName(), gCleanPending ? 1 : 0);
 }
 
 void canvasPresentFor(CanvasRefreshIntent intent, CanvasRect dirty) {
@@ -383,8 +424,8 @@ void canvasPresentFor(CanvasRefreshIntent intent, CanvasRect dirty) {
   const bool navigation = full && intent == CanvasRefreshIntent::Navigation;
   const bool cleanNavigation = navigation &&
                                (gForceClean || gCleanPending || gGlassState == GlassState::WindowDirty ||
-                                gGrayUsed || fastBudgetSpent(area));
-  esp_task_wdt_reset();
+                                gGrayUsed || fastBudgetSpent(area) || panelRested());
+  feedTaskWatchdog();
   const uint32_t started = millis();
   if (cleanNavigation) {
     presentCleanFrame(intentName(intent), CleanPush::PreferDeferred);
@@ -397,6 +438,7 @@ void canvasPresentFor(CanvasRefreshIntent intent, CanvasRect dirty) {
     addGhostDebt(area);
     gGlassState = GlassState::WindowDirty;
   }
+  notePanelActive();
   const uint32_t elapsed = millis() - started;
 
   uint32_t settleMs = 700;
@@ -417,15 +459,22 @@ void canvasPresentFor(CanvasRefreshIntent intent, CanvasRect dirty) {
       scheduleClean ? 1 : 0, static_cast<unsigned long>(scheduleClean ? (gForceClean ? 200 : settleMs) : 0));
 }
 
-void canvasPresentWindowFast(CanvasRect dirty) {
+void canvasPresentWindowFast(CanvasRect dirty, bool settle) {
   dirty = clippedRect(dirty);
   if (dirty.w <= 0 || dirty.h <= 0) return;
+  // A scroll that starts on a rested panel opens with one clean frame (queued,
+  // so touch keeps flowing); the steps right behind it stay fast windows.
+  if (!settle && !gFastJob.pending && panelRested()) {
+    presentCleanFrame("rested", CleanPush::PreferDeferred);
+    return;
+  }
   // The newest frame wins. A full-screen settle queued for the previous
   // screen would flash over this interaction, so drop it.
   gCleanPending = false;
   gForceClean = false;
   gGlassState = GlassState::WindowDirty;
   gFastJob.pending = true;
+  gFastJob.settle = settle;
   gFastJob.rect = dirty;
   flushWindowJob();
 }
@@ -438,6 +487,7 @@ bool canvasFlashInvertedKey(CanvasRect dirty) {
                        gKeyRestore.rect.w == dirty.w && gKeyRestore.rect.h == dirty.h;
   if (gKeyRestore.pending && !sameKey) {
     gFastJob.pending = true;
+    gFastJob.settle = true;
     gFastJob.rect = gKeyRestore.rect;
     if (!flushWindowJob()) {
       gFastJob.pending = false;
@@ -447,6 +497,7 @@ bool canvasFlashInvertedKey(CanvasRect dirty) {
     if (display.windowRefreshBusy()) return false;
   }
   gFastJob.pending = true;
+  gFastJob.settle = true;
   gFastJob.rect = dirty;
   if (!flushWindowJob()) {
     gFastJob.pending = false;
@@ -468,11 +519,15 @@ void canvasServiceRefresh() {
   flushWindowJob();
   if (gKeyRestore.pending && !gFastJob.pending && !display.windowRefreshBusy()) {
     gFastJob.pending = true;
+    gFastJob.settle = true;
     gFastJob.rect = gKeyRestore.rect;
     if (flushWindowJob()) gKeyRestore.pending = false;
     else gFastJob.pending = false;
   }
-  if (gFastJob.pending || display.windowRefreshBusy()) return;
+  if (gFastJob.pending || display.windowRefreshBusy()) {
+    notePanelActive();
+    return;
+  }
   if (!gCleanPending || gHoldCleanRefresh) return;
   if (static_cast<int32_t>(millis() - gCleanDueMs) < 0) return;
   // An explicit scrub goes now; a background settle waits for the finger.
@@ -482,9 +537,13 @@ void canvasServiceRefresh() {
 
 void canvasNoteInput() { gLastInputMs = millis(); }
 
+void feedTaskWatchdog() {
+  if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();
+}
+
 void canvasWaitIdle() {
   while (display.windowRefreshBusy()) {
-    esp_task_wdt_reset();
+    feedTaskWatchdog();
     delay(5);
   }
 }
@@ -564,7 +623,7 @@ void canvasBlitColumnBits(int destX, int destY, int width, int height, const uin
   const uint16_t wb = display.getDisplayWidthBytes();
   const int xEnd = destX + width;
   for (int lx = destX; lx < xEnd; ++lx) {
-    if (((lx - destX) & 31) == 0) esp_task_wdt_reset();
+    if (((lx - destX) & 31) == 0) feedTaskWatchdog();
     int px0 = 0, py = 0;
     toPhysical(lx, destY, px0, py);
     if (py < 0 || py >= kPhysH) continue;
@@ -671,7 +730,7 @@ void canvasInvertRoundRect(int x, int y, int w, int h, int r) {
   if (!fb) return;
   const uint16_t wb = display.getDisplayWidthBytes();
   for (int ly = 0; ly < h; ++ly) {
-    if ((ly & 31) == 0) esp_task_wdt_reset();
+    if ((ly & 31) == 0) feedTaskWatchdog();
     for (int lx = 0; lx < w; ++lx) {
       if (!roundContains(lx, ly, w, h, r)) continue;
       int px = 0, py = 0;

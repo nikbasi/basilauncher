@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <esp_heap_caps.h>
-#include <esp_task_wdt.h>
 
 namespace {
 
@@ -28,7 +27,7 @@ JpgOut* gOut = nullptr;
 
 void feedWatchdog() {
   // A full photo decode otherwise trips the task watchdog and reboots.
-  esp_task_wdt_reset();
+  feedTaskWatchdog();
 }
 
 void* allocBuf(size_t n) {

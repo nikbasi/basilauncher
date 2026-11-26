@@ -74,6 +74,8 @@ struct UiHit {
     MinutePlus,
     CleanEveryMinus,
     CleanEveryPlus,
+    VcomMinus,
+    VcomPlus,
     ScrubNow,
     SleepAfterMinus,
     SleepAfterPlus,
@@ -98,11 +100,11 @@ struct UiHit {
     GpsZoomIn,
     GpsZoomOut,
     GpsRecenter,
-    ResumeLast,       // Home: the Continue card
     SlotMenuOpen,     // Home: the card's more button; index = slot
     SlotMenuDismiss,  // tap outside the slot sheet
     SlotUpdate,
     SlotRename,
+    SlotSave,          // slot sheet: copy the installed app to /firmware
     GoPath,            // Files breadcrumb; index = depth (0 = card root)
     ExplorerSelectMode,
     SetTime,           // Settings: open Time & date
@@ -124,7 +126,7 @@ void uiDrawSplash();
 
 // lastSlot (or -1) gets the Continue card. Slots carry their update, if any
 // (appsFindUpdates).
-void uiDrawHome(const SlotInfo slots[kSlotCount], const FlashSpace& space, bool stable = false, int lastSlot = -1);
+void uiDrawHome(const SlotInfo slots[kSlotCount], const FlashSpace& space, bool stable = false);
 // Long-press sheet for one installed slot, drawn over the Home frame:
 // Open, Update (when one exists), Rename, Clear.
 void uiDrawSlotMenu(const SlotInfo& slot);
